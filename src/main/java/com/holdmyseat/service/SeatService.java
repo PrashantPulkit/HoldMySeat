@@ -34,7 +34,6 @@ public class SeatService {
     public void initializeSeats() throws Exception {
         JsonNode root = objectMapper.readTree(Path.of(seatsFile).toFile());
         Map<String, ImportedSeat> importedSeats = new LinkedHashMap<>();
-        Set<String> conflictingIds = new HashSet<>();
         for (JsonNode rowNode : root.path("rows")) {
             String row = rowNode.path("row").asText("").trim().toUpperCase(Locale.ROOT);
             if (!row.matches("[A-D]")) {
@@ -51,70 +50,89 @@ public class SeatService {
                 continue;
             }
 
+            int declaredCount = rowNode.path("seatCount").asInt(8);
+            Map<Integer, ImportedSeat> rowSeats = new LinkedHashMap<>();
             for (JsonNode node : rowNode.path("seats")) {
+                JsonNode idNode = node.get("id");
+                if (idNode == null || idNode.isNull() || idNode.asText().isBlank()) {
+                    log.warn("Skipping seat with missing or empty ID in row {}: {}", row, node);
+                    continue;
+                }
+                String sourceId = idNode.asText();
                 Integer number = parseSeatNumber(node.get("seat"));
-                if (number == null || number < 1 || number > 8) {
+                if (number == null || number < 1) {
                     log.warn("Skipping invalid seat position in row {}: {}", row, node);
                     continue;
                 }
 
-                String id = row + number;
-                JsonNode idNode = node.get("id");
-                String rawId = idNode == null || idNode.isNull() ? "" : idNode.asText();
-                String sourceId = rawId.trim().toUpperCase(Locale.ROOT);
-                if (!id.equals(sourceId) || !rawId.equals(sourceId)) {
-                    log.warn("Normalizing seat id '{}' to {} from its row and seat number", rawId, id);
+                String positionId = row + number;
+                ImportedSeat duplicate = rowSeats.get(number);
+                if (duplicate != null && !sourceId.trim().equalsIgnoreCase(positionId)) {
+                    List<Integer> missing = new ArrayList<>();
+                    for (int candidate = 1; candidate <= declaredCount; candidate++) {
+                        if (!rowSeats.containsKey(candidate)) missing.add(candidate);
+                    }
+                    if (missing.size() == 1) {
+                        number = missing.get(0);
+                        positionId = row + number;
+                        log.warn("Moving mismatched seat ID '{}' from duplicate position {} to missing position {}",
+                                sourceId, row + duplicate.number(), positionId);
+                    }
                 }
 
                 BigDecimal price = parsePrice(node.get("price"));
                 if (price == null) {
                     price = basePrice;
                     if (node.hasNonNull("price")) {
-                        log.warn("Ignoring invalid price for {}; using row {} base price", id, row);
+                        log.warn("Ignoring invalid price for {}; using row {} base price", positionId, row);
                     }
                 }
                 String status = initialStatus(node);
-                if (conflictingIds.contains(id)) continue;
-
-                ImportedSeat candidate = new ImportedSeat(id, row, number, status, price);
-                ImportedSeat existing = importedSeats.putIfAbsent(id, candidate);
-                if (existing != null && sameSeatData(existing, candidate)) {
-                    log.warn("Ignoring duplicate seat record for {}", id);
-                } else if (existing != null) {
-                    importedSeats.remove(id);
-                    conflictingIds.add(id);
-                    log.warn("Excluding {} because its duplicate records conflict", id);
+                ImportedSeat candidate = new ImportedSeat(sourceId, row, number, status, price);
+                ImportedSeat previous = rowSeats.put(number, candidate);
+                if (previous != null) {
+                    log.warn("Replacing earlier {} record with later source entry '{}'", positionId, sourceId);
                 }
             }
 
-            int declaredCount = rowNode.path("seatCount").asInt(-1);
-            long importedCount = importedSeats.values().stream().filter(seat -> seat.row().equals(row)).count();
-            if (declaredCount >= 0 && declaredCount != importedCount) {
-                log.warn("Row {} declares {} seats; {} unambiguous seat records were imported",
-                        row, declaredCount, importedCount);
+            rowSeats.forEach((number, seat) -> importedSeats.put(row + number, seat));
+            long importedCount = rowSeats.size();
+            int highestPosition = rowSeats.keySet().stream().mapToInt(Integer::intValue).max().orElse(0);
+            if (declaredCount != importedCount || highestPosition > declaredCount) {
+                log.warn("Row {} declares {} seats; imported {} records through position {}",
+                        row, declaredCount, importedCount, highestPosition);
             }
         }
 
         Map<String, Seat> existingSeats = new HashMap<>();
+        Map<String, Seat> existingByPosition = new HashMap<>();
         seatRepository.findAll().forEach(seat -> existingSeats.put(seat.getId(), seat));
+        existingSeats.values().forEach(seat ->
+                existingByPosition.putIfAbsent(seat.getRow() + seat.getNumber(), seat));
+        List<Seat> normalizedSeats = new ArrayList<>();
+        Set<String> retainedIds = new HashSet<>();
+        for (Map.Entry<String, ImportedSeat> entry : importedSeats.entrySet()) {
+            ImportedSeat imported = entry.getValue();
+            Seat existing = existingByPosition.get(entry.getKey());
+            if (existing == null) {
+                existing = new Seat(UUID.randomUUID().toString(), imported.sourceId(), imported.row(),
+                        imported.number(), imported.status(), imported.price());
+            } else {
+                existing.setSourceId(imported.sourceId());
+                existing.setRow(imported.row());
+                existing.setNumber(imported.number());
+                if (!"BOOKED".equals(existing.getStatus())) existing.setStatus(imported.status());
+                existing.setPrice(imported.price());
+            }
+            normalizedSeats.add(existing);
+            retainedIds.add(existing.getId());
+        }
         List<Seat> staleSeats = existingSeats.values().stream()
-                .filter(seat -> !importedSeats.containsKey(seat.getId()))
+                .filter(seat -> !retainedIds.contains(seat.getId()))
                 .toList();
         seatRepository.deleteAll(staleSeats);
-
-        List<Seat> normalizedSeats = new ArrayList<>();
-        for (ImportedSeat imported : importedSeats.values()) {
-            Seat existing = existingSeats.get(imported.id());
-            String status = existing != null && "BOOKED".equals(existing.getStatus())
-                    ? "BOOKED" : imported.status();
-            normalizedSeats.add(new Seat(imported.id(), imported.row(), imported.number(), status, imported.price()));
-        }
         seatRepository.saveAll(normalizedSeats);
         clearExpiredHolds();
-    }
-
-    private boolean sameSeatData(ImportedSeat first, ImportedSeat second) {
-        return first.status().equals(second.status()) && first.price().compareTo(second.price()) == 0;
     }
 
     @Transactional
@@ -127,7 +145,8 @@ public class SeatService {
             if ("BOOKED".equals(seat.getStatus())) state = "booked";
             else if (hold != null) state = hold.getUserId().equals(userId) ? "held_me" : "held_other";
             else if (!"AVAILABLE".equals(seat.getStatus())) state = "unavailable";
-            result.add(new SeatView(seat.getId(), seat.getRow(), seat.getNumber(), state, seat.getPrice()));
+            result.add(new SeatView(seat.getId(), seat.getSourceId(), seat.getRow(), seat.getNumber(),
+                    state, seat.getPrice()));
         }
         return result;
     }
@@ -150,7 +169,7 @@ public class SeatService {
 
         for (Seat seat : seats) {
             if (!"AVAILABLE".equals(seat.getStatus()) || findHoldForSeat(seat.getId()) != null)
-                throw new ApiException(409, "Seat " + seat.getId() + " is already held or booked");
+                throw new ApiException(409, "Seat " + seat.getSourceId() + " is already held or booked");
         }
 
         String lonely = findLonelySeatCreatedByHold(seatIds);
@@ -200,10 +219,10 @@ public class SeatService {
 
     private String findLonelySeatCreatedByHold(List<String> requested) {
         List<Seat> inventory = seatRepository.findAll();
-        Map<String, Set<Integer>> positionsByRow = new HashMap<>();
+        Map<String, Map<Integer, Seat>> seatsByRow = new HashMap<>();
         Set<String> baseTaken = new HashSet<>();
         for (Seat seat : inventory) {
-            positionsByRow.computeIfAbsent(seat.getRow(), row -> new HashSet<>()).add(seat.getNumber());
+            seatsByRow.computeIfAbsent(seat.getRow(), row -> new HashMap<>()).put(seat.getNumber(), seat);
             if ("BOOKED".equals(seat.getStatus()) || findHoldForSeat(seat.getId()) != null)
                 baseTaken.add(seat.getId());
         }
@@ -213,24 +232,28 @@ public class SeatService {
         for (Seat seat : inventory) {
             String id = seat.getId();
             if (!"AVAILABLE".equals(seat.getStatus()) || baseTaken.contains(id) || afterTaken.contains(id)) continue;
-            if (!lonely(seat, baseTaken, positionsByRow) && lonely(seat, afterTaken, positionsByRow)) return id;
+            if (!lonely(seat, baseTaken, seatsByRow) && lonely(seat, afterTaken, seatsByRow)) {
+                return seat.getSourceId();
+            }
         }
         return null;
     }
 
-    private boolean lonely(Seat seat, Set<String> taken, Map<String, Set<Integer>> positionsByRow) {
+    private boolean lonely(Seat seat, Set<String> taken, Map<String, Map<Integer, Seat>> seatsByRow) {
         String row = seat.getRow();
         int number = seat.getNumber();
-        Set<Integer> positions = positionsByRow.getOrDefault(row, Set.of());
-        boolean leftTaken = !positions.contains(number - 1) || taken.contains(row + (number - 1));
-        boolean rightTaken = !positions.contains(number + 1) || taken.contains(row + (number + 1));
+        Map<Integer, Seat> rowSeats = seatsByRow.getOrDefault(row, Map.of());
+        Seat left = rowSeats.get(number - 1);
+        Seat right = rowSeats.get(number + 1);
+        boolean leftTaken = left == null || taken.contains(left.getId());
+        boolean rightTaken = right == null || taken.contains(right.getId());
         return leftTaken && rightTaken;
     }
 
     private Integer parseSeatNumber(JsonNode node) {
         if (node == null || node.isNull()) return null;
         try {
-            return Integer.valueOf(node.asText());
+            return Integer.valueOf(node.asText().trim());
         } catch (NumberFormatException exception) {
             return null;
         }
@@ -239,7 +262,7 @@ public class SeatService {
     private BigDecimal parsePrice(JsonNode node) {
         if (node == null || node.isNull()) return null;
         try {
-            String value = node.asText().replace("₹", "").replace(",", "").trim();
+            String value = node.asText().replaceAll("[^0-9.\\-]", "");
             BigDecimal price = new BigDecimal(value);
             return price.signum() >= 0 ? price : null;
         } catch (NumberFormatException exception) {
@@ -279,7 +302,7 @@ public class SeatService {
         };
     }
 
-    private record ImportedSeat(String id, String row, int number, String status, BigDecimal price) {}
-    public record SeatView(String id, String row, int number, String state, BigDecimal price) {}
+    private record ImportedSeat(String sourceId, String row, int number, String status, BigDecimal price) {}
+    public record SeatView(String id, String sourceId, String row, int number, String state, BigDecimal price) {}
     public record HoldResponse(String holdId, String expiresAt) {}
 }
