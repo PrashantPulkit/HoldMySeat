@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171520">
+  <title>Rangmanch — Seat reservations</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="booking-shell">
+    <header class="masthead">
+      <a class="wordmark" href="/" aria-label="Rangmanch home">R<span>·</span></a>
+      <div class="venue-copy">
+        <p class="eyebrow">Rangmanch Studio Theatre</p>
+        <h1>Find your seat.<br><em>Keep the moment.</em></h1>
+      </div>
+      <p class="show-note">ONE ROOM<br>32 SEATS</p>
+    </header>
+
+    <section class="booking-layout" aria-label="Choose theatre seats">
+      <div class="seat-section">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">The house</p>
+            <h2>Choose your seats</h2>
+          </div>
+          <p class="selection-count" id="selectionCount">0 of 4 selected</p>
+        </div>
+
+        <div class="stage" aria-hidden="true">
+          <span>STAGE</span>
+          <div class="stage-light"></div>
+        </div>
+        <div id="grid" class="seat-map" role="group" aria-label="Seat map"></div>
+
+        <div id="legend" class="legend" aria-label="Seat availability">
+          <span><i class="legend-dot available"></i>Available</span>
+          <span><i class="legend-dot selected"></i>Selected</span>
+          <span><i class="legend-dot held_me"></i>Your hold</span>
+          <span><i class="legend-dot held_other"></i>Held</span>
+          <span><i class="legend-dot booked"></i>Booked</span>
+        </div>
+      </div>
+
+      <aside class="ticket-panel" aria-label="Booking summary">
+        <div class="ticket-top">
+          <p class="eyebrow">Your ticket</p>
+          <span class="ticket-mark" aria-hidden="true">R</span>
+        </div>
+        <div class="ticket-event">
+          <p class="ticket-label">VENUE</p>
+          <p class="ticket-value">Rangmanch Studio Theatre</p>
+        </div>
+        <div class="ticket-event">
+          <p class="ticket-label">SELECTED SEATS</p>
+          <p class="ticket-value" id="selectedSeats">Choose up to four</p>
+        </div>
+        <div class="fare-line">
+          <span>Tickets <small id="ticketCount">0 seats</small></span>
+          <strong id="totalAmount">₹0</strong>
+        </div>
+        <p class="fare-note">No extra fees. Payment is simulated for this demo.</p>
+
+        <div id="timer" class="hold-timer" aria-live="polite"></div>
+        <div id="message" class="message" role="status" aria-live="polite"></div>
+        <div id="paymentStatus" class="payment-status" aria-live="polite"></div>
+
+        <div class="ticket-actions">
+          <button id="hold" class="button button-secondary" type="button" disabled>Hold selected seats</button>
+          <button id="confirm" class="button button-primary" type="button" disabled>Pay ₹0 &amp; confirm</button>
+          <button id="cancel" class="button button-text" type="button" disabled>Cancel hold</button>
+        </div>
+        <p class="hold-note">A hold reserves your seats for two minutes.</p>
+      </aside>
+    </section>
+    <footer class="footer-note">A small room for a good story.</footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
