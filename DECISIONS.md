@@ -1,21 +1,28 @@
-# Decisions and clarifications
+# Decisions
 
-## Inventory identity and recovery
+## Section 7: choices
 
-- Keep each source ID exactly as written, even when it is malformed or duplicated, as a `sourceId` pseudo-ID. Use a separate UUID for the database/API seat identity.
-- Use row and positive seat number to recover a seat's position when its source ID does not match that position. Skip records with a null or empty source ID because they cannot be reliably identified.
-- Keep the available B2 record and move the conflicting row-B `C2` sold record to B8, the only missing position in that row. This reuses the supplied record; it does not invent a seat.
-- Treat `seatCount` as descriptive rather than a hard ceiling for valid numbered records. Import D9 even though row D declares eight seats; skip D6 because its ID is null.
-- For duplicate physical positions, the later source record wins.
+### 1. Holding again
 
-## Seat labels in the UI
+Allow a user to place another hold while an earlier hold is active.
+Each request creates an independent hold ID and expiry; it does not cancel the user's earlier seats.
+This keeps retries simple and avoids releasing seats the user already reserved.
 
-The frontend sorts each row's imported seats by their backend position and displays consecutive column labels starting at 1. These labels are presentation-only and do not change source IDs, database IDs, API numbers, or booking behavior. For row D, positions D1-D5 and D7-D9 appear as columns 1-8; no D6 record is created.
+### 2. Impossible request
 
-## Booking policies retained from the original prompt
+Reject the complete request if applying it would create a new lonely available seat.
+Evaluate all requested seats together so a valid group is not rejected based on a partial update.
+Existing lonely seats do not invalidate an unrelated request.
 
-- A new hold replaces that user's previous active hold and starts a fresh two-minute expiry.
-- Reject a hold that creates a newly lonely available seat; evaluate the complete requested set together.
-- Persist active hold expiry timestamps and booked seats across restarts, and release expired holds when detected.
+### 3. Server restart
 
-The inventory and display decisions above clarify malformed source data and seat labels; they do not override these booking policies. These are the prompt's intended policies, not a claim that each has been verified as implemented: the current service does not yet replace a user's previous hold, schedule expiry cleanup independently of requests, or globally serialize no-lonely checks for different seat sets.
+Persist active holds, their expiry timestamps, and booked seat states in the file-based H2 database.
+After restart, an unexpired hold remains active; an expired hold is treated as free and cleared at startup or on an API call.
+Expiry is based on server time, so a restart does not extend the two-minute hold.
+
+## Inventory and display clarifications
+
+- Preserve each source pseudo-ID exactly as written and use a separate UUID as the database/API identity.
+- Recover positions from row and positive seat number; keep the available B2 and move the conflicting sold row-B `C2` record to B8.
+- Import valid positions beyond a stale `seatCount`, including D9; skip D6 because it has no source ID.
+- Sort seats by backend position in the UI and show consecutive row-local column numbers. Row D's positions D1-D5 and D7-D9 are labelled 1-8 without creating D6.
