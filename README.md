@@ -1,5 +1,13 @@
 # HoldMySeat
 
+## Architecture
+
+<!-- Architecture diagram placeholder -->
+
+## Application screenshot
+
+![HoldMySeat seat booking page](docs/images/holdmyseat-ui.png)
+
 SeatHold is a single-theatre seat booking demo built with Java 23, Spring Boot, Maven, H2, and plain HTML, CSS, and JavaScript.
 
 ## Run the application
