@@ -29,9 +29,7 @@ class SeatServiceTest {
         Path seatsFile = Path.of("src", "main", "java", "com", "holdmyseat", "repository", "seats.json")
                 .toAbsolutePath();
         ReflectionTestUtils.setField(service, "seatsFile", seatsFile.toString());
-        when(seatRepository.findAll()).thenReturn(List.of(
-                new Seat("B8", "B", 8, "AVAILABLE", new BigDecimal("400")),
-                new Seat("C4", "C", 4, "BOOKED", new BigDecimal("300"))));
+        when(seatRepository.findAll()).thenReturn(List.of());
         when(holdRepository.findAll()).thenReturn(List.of());
         AtomicReference<List<Seat>> savedSeats = new AtomicReference<>();
         when(seatRepository.saveAll(any())).thenAnswer(invocation -> {
@@ -45,29 +43,43 @@ class SeatServiceTest {
         service.initializeSeats();
 
         Map<String, Seat> imported = new HashMap<>();
-        savedSeats.get().forEach(seat -> imported.put(seat.getId(), seat));
-        Set<String> expectedIds = Set.of(
+        savedSeats.get().forEach(seat -> imported.put(seat.getRow() + seat.getNumber(), seat));
+        Set<String> expectedPositions = Set.of(
                 "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8",
-                "B1", "B3", "B4", "B5", "B6", "B7",
-                "C1", "C2", "C3", "C5", "C6", "C7", "C8",
-                "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8");
-        assertEquals(expectedIds, imported.keySet());
-        assertFalse(imported.containsKey("B2"));
-        assertFalse(imported.containsKey("C4"));
-        assertFalse(imported.containsKey("D9"));
-        assertFalse(imported.containsKey("E1"));
+                "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8",
+                "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8",
+                "D1", "D2", "D3", "D4", "D5", "D7", "D8", "D9");
+        assertEquals(expectedPositions, imported.keySet());
+        assertEquals(32, imported.size());
+        assertEquals("B2", imported.get("B2").getSourceId());
+        assertEquals("AVAILABLE", imported.get("B2").getStatus());
+        assertEquals("C2", imported.get("B8").getSourceId());
+        assertEquals("BOOKED", imported.get("B8").getStatus());
+        assertEquals("C2", imported.get("C2").getSourceId());
+        assertNotEquals(imported.get("B8").getId(), imported.get("C2").getId());
+        assertDoesNotThrow(() -> UUID.fromString(imported.get("B8").getId()));
+        assertDoesNotThrow(() -> UUID.fromString(imported.get("C2").getId()));
         assertEquals("BOOKED", imported.get("A7").getStatus());
         assertEquals("UNAVAILABLE", imported.get("B6").getStatus());
         assertEquals("AVAILABLE", imported.get("C5").getStatus());
+        assertEquals("AVAILABLE", imported.get("C4").getStatus());
+        assertEquals("D-1", imported.get("D1").getSourceId());
+        assertEquals(" D3 ", imported.get("D3").getSourceId());
+        assertEquals("D9", imported.get("D9").getSourceId());
+        assertEquals("AVAILABLE", imported.get("D9").getStatus());
+        assertFalse(imported.containsKey("D6"));
+        assertFalse(imported.containsKey("E1"));
         assertEquals(4, imported.get("B4").getNumber());
         assertEquals(new BigDecimal("550"), imported.get("A2").getPrice());
         assertEquals(new BigDecimal("500"), imported.get("A5").getPrice());
         assertEquals(new BigDecimal("400"), imported.get("B4").getPrice());
+        assertEquals(new BigDecimal("350"), imported.get("C4").getPrice());
         assertEquals(new BigDecimal("200.00"), imported.get("D2").getPrice());
+        assertEquals(new BigDecimal("200.00"), imported.get("D9").getPrice());
         verify(seatRepository).deleteAll(deletedSeats.capture());
         List<Seat> stale = new ArrayList<>();
         deletedSeats.getValue().forEach(stale::add);
-        assertEquals(Set.of("B8", "C4"), new HashSet<>(stale.stream().map(Seat::getId).toList()));
+        assertTrue(stale.isEmpty());
     }
 
     @Test
