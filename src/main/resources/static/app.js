@@ -5,6 +5,7 @@ if (!userId) {
 }
 
 let seats = [];
+let displaySeatNumbers = new Map();
 let selected = new Set();
 let activeHold = null;
 let confirming = false;
@@ -33,6 +34,16 @@ function headers(extra = {}) {
 
 function seatById(id) {
   return seats.find(seat => seat.id === id);
+}
+
+function seatPosition(seat) {
+  return seat.row + (displaySeatNumbers.get(seat.id) ?? seat.number);
+}
+
+function bookedSeatLabel(seat) {
+  const sourceId = seat.sourceId || seat.id;
+  const position = seatPosition(seat);
+  return sourceId === position ? position : sourceId + " (" + position + ")";
 }
 
 function priceFor(id) {
@@ -87,7 +98,7 @@ function findLonelyWarning(ids) {
       const lonely = taken =>
         (!left || taken.has(left.id)) && (!right || taken.has(right.id));
       if (!lonely(baseTaken) && lonely(afterTaken)) {
-        return "This would leave seat " + seat.id + " alone.";
+        return "This would leave seat " + seatPosition(seat) + " alone.";
       }
     }
   }
@@ -96,8 +107,21 @@ function findLonelyWarning(ids) {
 
 function render() {
   grid.replaceChildren();
-  const rowNames = [...new Set(seats.map(seat => seat.row))].sort();
-  const maxSeatNumber = seats.reduce((max, seat) => Math.max(max, seat.number), 0);
+  const seatsByRow = new Map();
+  for (const seat of seats) {
+    if (!seatsByRow.has(seat.row)) seatsByRow.set(seat.row, []);
+    seatsByRow.get(seat.row).push(seat);
+  }
+  for (const rowSeats of seatsByRow.values()) {
+    rowSeats.sort((left, right) => left.number - right.number);
+  }
+  displaySeatNumbers = new Map();
+  for (const rowSeats of seatsByRow.values()) {
+    rowSeats.forEach((seat, index) => displaySeatNumbers.set(seat.id, index + 1));
+  }
+
+  const rowNames = [...seatsByRow.keys()].sort();
+  const maxSeatNumber = Math.max(...[...seatsByRow.values()].map(rowSeats => rowSeats.length));
   if (!rowNames.length || !maxSeatNumber) {
     const empty = document.createElement("p");
     empty.className = "empty-seats";
@@ -115,8 +139,9 @@ function render() {
     label.textContent = letter;
     row.appendChild(label);
 
+    const rowSeats = seatsByRow.get(letter);
     for (let number = 1; number <= maxSeatNumber; number++) {
-      const seat = seats.find(item => item.row === letter && item.number === number);
+      const seat = rowSeats[number - 1];
       if (!seat) {
         const gap = document.createElement("span");
         gap.className = "seat-gap";
@@ -128,8 +153,9 @@ function render() {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "seat";
-      button.textContent = seat.number;
-      button.setAttribute("aria-label", seat.id + ", " + seat.state.replace("_", " "));
+      button.textContent = number;
+      button.title = seatPosition(seat);
+      button.setAttribute("aria-label", seatPosition(seat) + ", " + seat.state.replace("_", " "));
       button.setAttribute("aria-pressed", String(selected.has(seat.id)));
       const state = selected.has(seat.id) ? "selected" : seat.state;
       button.classList.add(state);
@@ -146,7 +172,9 @@ function render() {
   const ids = shownSeatIds();
   const amount = shownAmount();
   selectionCount.textContent = selected.size + " of 4 selected";
-  selectedSeats.textContent = ids.length ? ids.join(", ") : "Choose up to four";
+  selectedSeats.textContent = ids.length
+    ? ids.map(seatById).filter(Boolean).map(seatPosition).join(", ")
+    : "Choose up to four";
   ticketCount.textContent = ids.length + (ids.length === 1 ? " seat" : " seats");
   totalAmount.textContent = money.format(amount);
   confirmButton.textContent = "Pay " + money.format(amount) + " & confirm";
@@ -188,10 +216,11 @@ async function holdSeats() {
     });
     const body = await response.json();
     if (response.status === 409) {
-      const taken = ids.find(id => body.error?.includes(id));
+      const taken = ids.map(seatById).filter(Boolean).find(seat =>
+        body.error?.includes(seat.sourceId || seat.id));
       show(taken
-        ? "Sorry, seat " + taken + " was just taken by someone else."
-        : body.error || "One or more seats are no longer available.");
+        ? "Sorry, seat " + seatPosition(taken) + " was just taken by someone else."
+        : "One or more seats are no longer available.");
     } else if (!response.ok) {
       show(body.error || "Could not hold these seats.");
     } else {
@@ -219,6 +248,10 @@ async function confirmHold() {
   if (!activeHold || confirming) return;
   confirming = true;
   const paid = activeHold.total;
+  const bookingLabels = activeHold.seatIds
+    .map(seatById)
+    .filter(Boolean)
+    .map(bookedSeatLabel);
   confirmButton.disabled = true;
   try {
     const response = await fetch("/holds/" + activeHold.holdId + "/confirm", {
@@ -238,7 +271,8 @@ async function confirmHold() {
       activeHold = null;
       timer.textContent = "";
       show("");
-      paymentStatus.textContent = "Paid " + money.format(paid) + " · Booking confirmed!";
+      paymentStatus.textContent = "Paid " + money.format(paid) + " · Booked "
+        + bookingLabels.join(", ") + ".";
     }
   } catch (_) {
     show("Can't connect to the server.");
