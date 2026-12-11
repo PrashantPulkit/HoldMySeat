@@ -9,6 +9,7 @@ import com.holdmyseat.exception.ApiException;
 import com.holdmyseat.repository.*;
 import java.math.BigDecimal;
 import java.nio.file.*;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -97,5 +98,59 @@ class SeatServiceTest {
         assertEquals(400, error.getStatus());
         assertEquals("This would leave seat B2 alone", error.getMessage());
         verify(holdRepository, never()).save(any());
+    }
+
+    @Test
+    void createsHoldForAvailableSeatAndReturnsItsExpiry() {
+        SeatService service = new SeatService(seatRepository, holdRepository);
+        Seat seat1 = new Seat("A1", "A", 1, "AVAILABLE", BigDecimal.valueOf(500));
+        Seat seat2 = new Seat("A2", "A", 2, "AVAILABLE", BigDecimal.valueOf(500));
+        Seat seat3 = new Seat("A3", "A", 3, "AVAILABLE", BigDecimal.valueOf(500));
+        when(holdRepository.findAll()).thenReturn(List.of());
+        when(seatRepository.findAllLocked(List.of("A1"))).thenReturn(List.of(seat1));
+        when(seatRepository.findAll()).thenReturn(List.of(seat1, seat2, seat3));
+
+        SeatService.HoldResponse response = service.hold(List.of("A1"), "user-1");
+
+        Instant expiry = Instant.parse(response.expiresAt());
+        assertTrue(expiry.isAfter(Instant.now().plusSeconds(110)));
+        assertTrue(expiry.isBefore(Instant.now().plusSeconds(121)));
+        ArgumentCaptor<Hold> savedHold = ArgumentCaptor.forClass(Hold.class);
+        verify(holdRepository).save(savedHold.capture());
+        assertEquals(List.of("A1"), savedHold.getValue().getSeatIds());
+        assertEquals("user-1", savedHold.getValue().getUserId());
+    }
+
+    @Test
+    void rejectsWholeBatchWhenOneRequestedSeatIsBooked() {
+        SeatService service = new SeatService(seatRepository, holdRepository);
+        Seat available = new Seat("A1", "A", 1, "AVAILABLE", BigDecimal.valueOf(500));
+        Seat booked = new Seat("A2", "A", 2, "BOOKED", BigDecimal.valueOf(500));
+        when(holdRepository.findAll()).thenReturn(List.of());
+        when(seatRepository.findAllLocked(List.of("A1", "A2"))).thenReturn(List.of(available, booked));
+
+        ApiException error = assertThrows(ApiException.class,
+                () -> service.hold(List.of("A1", "A2"), "user-1"));
+
+        assertEquals(409, error.getStatus());
+        verify(holdRepository, never()).save(any());
+    }
+
+    @Test
+    void doesNotRejectAnUnrelatedHoldForAnExistingLonelySeat() {
+        SeatService service = new SeatService(seatRepository, holdRepository);
+        Seat a1 = new Seat("A1", "A", 1, "BOOKED", BigDecimal.valueOf(500));
+        Seat a2 = new Seat("A2", "A", 2, "AVAILABLE", BigDecimal.valueOf(500));
+        Seat a3 = new Seat("A3", "A", 3, "BOOKED", BigDecimal.valueOf(500));
+        Seat b1 = new Seat("B1", "B", 1, "AVAILABLE", BigDecimal.valueOf(400));
+        Seat b2 = new Seat("B2", "B", 2, "AVAILABLE", BigDecimal.valueOf(400));
+        Seat b3 = new Seat("B3", "B", 3, "AVAILABLE", BigDecimal.valueOf(400));
+        when(holdRepository.findAll()).thenReturn(List.of());
+        when(seatRepository.findAllLocked(List.of("B1"))).thenReturn(List.of(b1));
+        when(seatRepository.findAll()).thenReturn(List.of(a1, a2, a3, b1, b2, b3));
+
+        assertDoesNotThrow(() -> service.hold(List.of("B1"), "user-1"));
+
+        verify(holdRepository).save(any(Hold.class));
     }
 }
