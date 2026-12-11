@@ -2,7 +2,7 @@
 
 ## Architecture
 
-<!-- mermaid-checked: no \n, no em-dash/en-dash, no {} in labels, subgraphs are id["label"], arrows are -->|"label"|, all subgraphs closed by end, ids unique -->
+
 ```mermaid
 flowchart LR
     UI["UI"] --> Controller["Controller"]
