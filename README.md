@@ -2,7 +2,20 @@
 
 ## Architecture
 
-<!-- Architecture diagram placeholder -->
+<!-- mermaid-checked: no \n, no em-dash/en-dash, no {} in labels, subgraphs are id["label"], arrows are -->|"label"|, all subgraphs closed by end, ids unique -->
+```mermaid
+flowchart LR
+    UI["UI"] --> Controller["Controller"]
+    Controller --> Service["Service"]
+    Service --> Repository["Repository"]
+    Repository --> Database[("Database")]
+```
+
+- UI shows seats and submits requests.
+- Controller accepts API calls and responds.
+- Service applies booking and hold rules.
+- Repository reads and writes seat records.
+- Database stores seats, holds, and bookings.
 
 ## Application screenshot
 
